@@ -524,10 +524,10 @@ function chatLogHtml() {
   var h = '';
   S.chat.forEach(function (m, i) {
     if (m.role === 'user') { h += '<div class="msg user">' + esc(m.text) + '</div>'; return; }
-    var lg = !m.wait && !m.cont && msgLong(m), fd = lg && m.fold;
+    var lv = !!(m.live && chatBusy), lg = !m.wait && !m.cont && !lv && msgLong(m), fd = lg && m.fold;
     h += '<div class="msg ai' + (fd ? ' fold' : '') + '" id="xkm' + i + '"><div class="mb">' + (m.wait ? '<span class="typing"><i></i><i></i><i></i></span> ' + esc(T('thinking')) : md(m.text)) + (m.cont ? '<p class="xk-sm"><span class="typing"><i></i><i></i><i></i></span> ' + esc(T('xzCont')) + '</p>' : '') + '</div>' +
       (lg ? '<button class="more" data-a="mfold" data-i="' + i + '">' + esc(T(fd ? 'foldMore' : 'foldLess')) + '</button>' : '') +
-      (m.wait || m.cont ? '' : '<div class="macts"><button class="ma' + (isFav(m.text) ? ' on' : '') + '" data-a="mfav" data-i="' + i + '">★ ' + esc(T('favB')) + '</button><button class="ma" data-a="mshare" data-i="' + i + '">↗ ' + esc(T('share')) + '</button><button class="ma" data-a="mcard" data-i="' + i + '">🖼 ' + esc(T('makeCard')) + '</button><button class="ma" data-a="mcopy" data-i="' + i + '">⧉ ' + esc(T('copy')) + '</button><button class="ma" data-a="mtts" data-i="' + i + '" data-xk-say="m' + i + '" data-xk-lab="0">🔊</button><button class="ma" data-a="mdel" data-i="' + i + '">✕</button></div>' + (i === S.chat.length - 1 && m.ok && !chatBusy ? fuHtml() : '')) + '</div>';
+      (m.wait || m.cont || lv ? '' : '<div class="macts"><button class="ma' + (isFav(m.text) ? ' on' : '') + '" data-a="mfav" data-i="' + i + '">★ ' + esc(T('favB')) + '</button><button class="ma" data-a="mshare" data-i="' + i + '">↗ ' + esc(T('share')) + '</button><button class="ma" data-a="mcard" data-i="' + i + '">🖼 ' + esc(T('makeCard')) + '</button><button class="ma" data-a="mcopy" data-i="' + i + '">⧉ ' + esc(T('copy')) + '</button><button class="ma" data-a="mtts" data-i="' + i + '" data-xk-say="m' + i + '" data-xk-lab="0">🔊</button><button class="ma" data-a="mdel" data-i="' + i + '">✕</button></div>' + (i === S.chat.length - 1 && m.ok && !chatBusy ? fuHtml() : '')) + '</div>';
   });
   return h;
 }
@@ -554,6 +554,61 @@ function reAnswer(msg) {
   if (a.role === 'user' || a.wait || u.role !== 'user') return false;
   S.chat.splice(S.chat.length - 2, 2); chatCtx = u.src || null; save(); if (msg) toast(msg); sendChat(u.text); return true;
 }
+var STREAM_OK = typeof ReadableStream === 'function' && typeof TextDecoder === 'function' && typeof Response !== 'undefined' && !!Response.prototype && ('body' in Response.prototype) && typeof AbortController === 'function' && typeof fetch === 'function';
+var CHAT_AC = null, CHAT_GONE = false;
+try { window.addEventListener('pagehide', function () { CHAT_GONE = true; try { if (CHAT_AC) { CHAT_AC.abort(); } } catch (e) {} }); window.addEventListener('pageshow', function () { CHAT_GONE = false; }); } catch (e) {}
+function readSSE(res, onDelta, idleMs, ac) {
+  var rd = res.body.getReader(), dec = new TextDecoder('utf-8'), buf = '', out = '', stop = '', err = '', cut = false, idle = 0, fin = false;
+  function arm() { clearTimeout(idle); idle = setTimeout(function () { cut = true; try { ac.abort(); } catch (e) {} }, idleMs); }
+  function eat(blk) {
+    blk.split(/\r?\n/).forEach(function (line) {
+      if (line.indexOf('data:') !== 0) { return; }
+      var j; try { j = JSON.parse(line.slice(5).replace(/^\s+/, '')); } catch (e) { return; } if (!j) { return; }
+      if (j.type === 'content_block_delta' && j.delta && j.delta.type === 'text_delta' && j.delta.text) { out += j.delta.text; try { onDelta(out); } catch (e) {} }
+      else if (j.type === 'message_delta' && j.delta && j.delta.stop_reason) { stop = j.delta.stop_reason; fin = true; }
+      else if (j.type === 'message_stop') { fin = true; }
+      else if (j.type === 'error') { err = (j.error && j.error.message) || 'stream error'; }
+    });
+  }
+  arm();
+  function pump() {
+    return rd.read().then(function (x) {
+      if (x.done) { return; }
+      arm(); buf += dec.decode(x.value, { stream: true });
+      var k; while ((k = buf.search(/\r?\n\r?\n/)) >= 0) { var blk = buf.slice(0, k); buf = buf.slice(k).replace(/^\r?\n\r?\n/, ''); eat(blk); }
+      return pump();
+    });
+  }
+  return pump().then(function () { if (buf.replace(/\s+/g, '')) { eat(buf); } }, function () { cut = true; }).then(function () { clearTimeout(idle); if (out && !fin) { cut = true; } return { out: out, stop: stop, err: err, cut: cut }; });   /* 沒收到結尾事件就斷了：當作被截斷 */
+}
+
+/* 小智回答串流（-st1205）：payload 與原本相同，只多 stream:true；Worker 回 JSON 就照舊。 */
+function xzCall(url, payload, onPart, cb) {
+  if (!onPart || !STREAM_OK) { ajax(url, payload, cb); return; }
+  var p = {}, k; for (k in payload) { if (payload.hasOwnProperty(k)) p[k] = payload[k]; } p.stream = true;
+  var ac = new AbortController(), tm = setTimeout(function () { try { ac.abort(); } catch (e) {} }, 90000);
+  CHAT_AC = ac;
+  fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(p), signal: ac.signal }).then(function (res) {
+    if (!res.ok) { clearTimeout(tm); return { st: res.status, txt: '' }; }
+    var ct = (res.headers && res.headers.get && res.headers.get('content-type')) || '';
+    if (/text\/event-stream/i.test(ct) && res.body && res.body.getReader) {
+      clearTimeout(tm);   /* 已經開始收字，改由「閒置 30 秒」把關 */
+      return readSSE(res, onPart, 30000, ac).then(function (g) { return { sse: g }; });
+    }
+    clearTimeout(tm);
+    return res.text().then(function (t) { return { st: 200, txt: t }; }, function () { return { st: 0, txt: '' }; });
+  }).then(function (r) {
+    clearTimeout(tm); CHAT_AC = null;
+    if (r.sse) {
+      var g = r.sse;
+      if (CHAT_GONE) { cb(0, ''); return; }
+      if (!g.out) { ajax(url, payload, cb); return; }   /* 空串流：改用非串流再試一次 */
+      cb(200, JSON.stringify({ content: [{ type: 'text', text: g.out }], stop_reason: (g.cut || g.err) ? 'max_tokens' : (g.stop || '') }));
+      return;
+    }
+    cb(r.st, r.txt);
+  }, function (e) { clearTimeout(tm); CHAT_AC = null; cb(0, ''); });
+}
 function ajax(url, payload, cb) {
   var x = new XMLHttpRequest(); x.open('POST', url, true); x.setRequestHeader('Content-Type', 'application/json'); x.timeout = 90000;
   x.onload = function () { cb(x.status, x.responseText); }; x.onerror = x.ontimeout = function () { cb(0, ''); };
@@ -568,21 +623,40 @@ function sendChat(text) {
   var msgs = []; S.chat.forEach(function (m) { if (!m.wait && m.text && !m.crisis) msgs.push({ role: m.role === 'user' ? 'user' : 'assistant', content: m.text }); }); msgs = msgs.slice(-12);
   while (msgs.length && msgs[0].role !== 'user') msgs.shift();
   var acc = '', last = S.chat[S.chat.length - 1];
+  var sTmr = 0, sPend = null, sFirst = true, sSeen = false;
+  function sPaint(full, fresh) {
+    last.wait = false; last.cont = false; last.live = true; last.text = full;
+    if (!XZ.open) return;
+    var i = S.chat.indexOf(last);
+    if (fresh) {
+      var log = $('#xkLog'); if (!log) return; log.innerHTML = chatLogHtml(); paintBtns();
+      var el = $('#xkm' + i), bd = $('#xkBd'); if (el && bd) { try { bd.scrollTop = Math.max(0, el.getBoundingClientRect().top - bd.getBoundingClientRect().top + bd.scrollTop - 8); } catch (e) { } }
+    } else { var b = $('#xkm' + i); b = b && b.querySelector('.mb'); if (b) b.innerHTML = md(full); }
+  }
+  function xzOnPart(k) {
+    var base = k ? acc : ''; sFirst = true; sSeen = false;
+    return function (t) {
+      sSeen = true; sPend = k ? joinCont(base, t) : t;
+      if (sFirst) { sFirst = false; var f = sPend; sPend = null; sPaint(f, !k); return; }   /* 第一個字馬上畫，之後約每 0.1 秒更新 */
+      if (!sTmr) { sTmr = setTimeout(function () { sTmr = 0; var p = sPend; sPend = null; if (p != null) sPaint(p, false); }, 100); }
+    };
+  }
   function done(r, st) {
-    last.wait = false; last.cont = false; foldOld(); last.fold = false; last.ok = !!r; last.text = r || T('xzFail') + (st ? '（http ' + st + '）' : ''); last.ts = now();
+    last.wait = false; last.cont = false; last.live = false; clearTimeout(sTmr); sTmr = 0; sPend = null; foldOld(); last.fold = false; last.ok = !!r; last.text = r || T('xzFail') + (st ? '（http ' + st + '）' : ''); last.ts = now();
     chatBusy = false; save(); if (XZ.open) paintChat(); else toast(T('xzReplied'));
   }
   (function round(k) {
     var ms = msgs.slice(); if (k) { ms.push({ role: 'assistant', content: acc }); ms.push({ role: 'user', content: T('xzGoOn') }); }
     var payload = { model: SVC.model, max_tokens: XZ2.maxTokens(), system: sysPrompt(wordQ), messages: ms };
     (function attempt(n) {
-      ajax(SVC.xz, payload, function (st, txt) {
+      xzCall(SVC.xz, payload, STREAM_OK ? xzOnPart(k) : null, function (st, txt) {
+        clearTimeout(sTmr); sTmr = 0; sPend = null;
         var r = '', d = null;
         if (st === 200) { try { d = JSON.parse(txt); r = extractReply(d); } catch (e) { r = txt; } }
         if (!r && n < 2) { setTimeout(function () { attempt(n + 1); }, 900 * (n + 1)); return; }
         if (!r) { done(acc, acc ? 0 : st); return; }
         acc = k ? joinCont(acc, r) : r;
-        if (k < 4 && cutOff(d, acc)) { last.wait = false; last.cont = true; last.text = acc; if (XZ.open) paintChat(); round(k + 1); return; }
+        if (k < 4 && cutOff(d, acc)) { if (STREAM_OK) { sPaint(acc, false); } else { last.wait = false; last.cont = true; last.text = acc; if (XZ.open) paintChat(); } round(k + 1); return; }
         done(acc, st);
       });
     })(0);
@@ -691,7 +765,7 @@ function start() {
   try { new MutationObserver(function () { schedScan(); }).observe(root, { childList: true, subtree: true }); } catch (e) { }
   if (window.speechSynthesis) try { speechSynthesis.getVoices(); } catch (e) { }
 }
-window.XK = { open: openChat, close: closeChat, say: sayText, stop: stopSpeak, readPage: readPage, marks: openMarks, scan: scan, state: S, cfg: C,
+window.XK = { chatBusy: function () { return !!chatBusy; }, open: openChat, close: closeChat, say: sayText, stop: stopSpeak, readPage: readPage, marks: openMarks, scan: scan, state: S, cfg: C,
   /* XZM 掛鉤（xzm.js preset.xk 用）：只提供內部函式的存取，不改任何行為 */
   x: { speak: startSpeak, spk: function () { return spk; }, save: save, paint: paintBlock, cur: function () { return cur; } } };
 if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start); else start();
