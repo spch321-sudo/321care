@@ -5,10 +5,10 @@
      clients.claim 後通知所有頁面（頁面自己判斷空閒才重整）
    ‧ fetch：HTML／JS／JSON／CSS 網路優先（no-cache），離線才用快取；圖片等快取優先；影音與 Range 請求不攔截 */
 var PFX = 'care321-';
-var VER = '3.8.1-xz1103-xzm1103-rf1105-cs1109-nv1109-st1205-pn1220-gn1220';
+var VER = '3.8.1-xz1103-xzm1103-rf1105-cs1109-nv1109-st1205-pn1220-gn1220b';
 var V = PFX + VER;
 var SHELL_WAIT = 1000;
-var SHELL = ["./", "./index.html", "./manifest.json", "./apple-touch-icon.png", "./favicon.ico", "./icon-32.png", "./icon-192.png", "./icon-512.png", "./icon-192-maskable.png", "./icon-512-maskable.png", "./og-image.png", "./music.json", "./coread.js?v=3.8.1-xz1103-xzm1103-rf1105-cs1109-nv1109-st1205-pn1220-gn1220", "./peerjs.min.js?v=3.8.1-xz1103-xzm1103-rf1105-cs1109-nv1109-st1205-pn1220-gn1220", "./xk321.js?v=3.8.1-xz1103-xzm1103-rf1105-cs1109-nv1109-st1205-pn1220-gn1220", "./xz2.js?v=xz1103-rf1105", "./xzm.js?v=xzm1103", "./cpar.js?v=3.8.1-xz1103-xzm1103-rf1105-cs1109-nv1109-st1205-pn1220-gn1220"];
+var SHELL = ["./", "./index.html", "./manifest.json", "./apple-touch-icon.png", "./favicon.ico", "./icon-32.png", "./icon-192.png", "./icon-512.png", "./icon-192-maskable.png", "./icon-512-maskable.png", "./og-image.png", "./music.json", "./coread.js?v=3.8.1-xz1103-xzm1103-rf1105-cs1109-nv1109-st1205-pn1220-gn1220b", "./peerjs.min.js?v=3.8.1-xz1103-xzm1103-rf1105-cs1109-nv1109-st1205-pn1220-gn1220b", "./xk321.js?v=3.8.1-xz1103-xzm1103-rf1105-cs1109-nv1109-st1205-pn1220-gn1220b", "./xz2.js?v=xz1103-rf1105", "./xzm.js?v=xzm1103", "./cpar.js?v=3.8.1-xz1103-xzm1103-rf1105-cs1109-nv1109-st1205-pn1220-gn1220b"];
 self.addEventListener('install', function (e) {
   self.skipWaiting();
   e.waitUntil(caches.open(V).then(function (c) {
