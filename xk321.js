@@ -41,7 +41,7 @@ function appName() { return C.name || '321'; }
 /* ---------- 狀態 ---------- */
 var S = (function () {
   var d = { chat: [], fav: [], hl: {}, set: { aud: 'adult', alen: 'mid', skbg: 'none', voice: 0, rate: 0, fs: 2 } };
-  try { var j = JSON.parse(localStorage.getItem(KEY) || 'null'); if (j) { for (var k in j) d[k] = j[k]; if (!d.set) d.set = {}; if (d.set.fs == null) d.set.fs = 2; if (d.set.voice == null) d.set.voice = 0; if (d.set.rate == null) d.set.rate = 0; } } catch (e) { }
+  try { var j = JSON.parse(localStorage.getItem(KEY) || 'null'); if (j) { for (var k in j) d[k] = j[k]; if (!d.set) d.set = {}; if (d.set.fs == null) d.set.fs = 2; if (d.set.voice == null) d.set.voice = 2; if (!d.set.xc1224) { d.set.voice = 2; d.set.xc1224 = 1; }   /* 預設朗讀聲音：曉辰 */ if (d.set.rate == null) d.set.rate = 0; } } catch (e) { }
   return d;
 })();
 function save() { try { if (S.chat.length > 60) S.chat = S.chat.slice(-60); localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { } }
